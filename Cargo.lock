@@ -2638,8 +2638,8 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
-source = "git+https://github.com/maxeliseyev/rustls.git?rev=b682b4dc#b682b4dc0a52a315e67b84d416631439e16b6af5"
+version = "0.23.48"
+source = "git+https://github.com/maxeliseyev/rustls.git?rev=f54bbfd8#f54bbfd8302c7446acf4f6ed917eedf73f0c9397"
 dependencies = [
  "aws-lc-rs",
  "brotli",
