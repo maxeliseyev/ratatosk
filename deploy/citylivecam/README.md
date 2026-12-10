@@ -1,21 +1,25 @@
-# Стенд citylivecam: сайт + h3-транспорт на одном 443
+# Стенд citylivecam: сайт + h3 + REALITY на одном 443
 
 Рабочая конфигурация зарубежного VPS: домен отдаётся браузерам по HTTP/2 и
-HTTP/3, а клиентам `ratatosk` — по своему QUIC-транспорту на том же `443/udp`.
-Одна машина, один сертификат, один адрес. Всё, что нужно для стенда, лежит в
-этом каталоге; секреты (домен, аккаунты) — только на сервере.
+HTTP/3, клиентам `ratatosk` — по своему QUIC-транспорту на том же `443/udp`,
+а как резервный транспорт — VLESS + REALITY на `443/tcp`. Одна машина, один
+сертификат, один адрес. Всё, что нужно для стенда, лежит в этом каталоге;
+секреты (домен, аккаунты, REALITY-ключи) — только на сервере.
 
 ```
-caddy           80/tcp, 443/tcp, 443/udp   сертификат LE, сайт для браузеров
+caddy           80/tcp, 443/tcp (внутри)   сертификат LE, сайт для браузеров
 citycam         внутренний 8080            сам сайт (закрытый репозиторий)
 ratatosk-server 443/udp                    h3-транспорт, он же HTTP/3 для прочих
+xray            443/tcp                    VLESS + REALITY, fallback → caddy
 ```
 
-Почему так: Caddy и `ratatosk-server` слушают один и тот же `443/udp`.
-Пакет, который не похож на HTTP/3-клиента Caddy (наш QUIC с другим ALPN),
-разбирает `ratatosk-server`; обычный HTTP/3 он же обслуживает из `citycam`
-через `site_backend`. Сертификат оба берут из тома `caddy_data` — поэтому
-`ratatosk-server` монтирует его в `/data`.
+Почему так: `ratatosk-server` слушает `443/udp` — пакет, который не похож на
+HTTP/3-клиента Caddy (наш QUIC с другим ALPN), разбирает он, а обычный HTTP/3
+он же обслуживает из `citycam` через `site_backend`. TCP-порт 443 занимает
+`xray`: REALITY-клиентов он разворачивает в VLESS, всех остальных отдаёт в
+`caddy` (fallback), так что браузер по-прежнему видит обычный сайт. Сертификат
+Caddy и `ratatosk-server` берут из тома `caddy_data`; REALITY сертификат не
+нужен — он выдаёт «временный доверенный» сертификат из своей пары x25519.
 
 ## Что откуда берётся
 
@@ -26,10 +30,11 @@ ratatosk-server 443/udp                    h3-транспорт, он же HTTP
 | `.env` (домен, тег образа) | нет, создаётся `setup.sh` | сервер, `chmod 600` |
 | `accounts.tsv` (метка → uuid) | нет, создаётся `accounts.sh` | сервер, `chmod 600` |
 | `server.toml` | нет, генерируется из `accounts.tsv` | сервер |
+| `xray-config.json` | нет, создаётся вручную (REALITY-ключи) | сервер, `chmod 600` |
 
-Секретов в git нет: `accounts.tsv` — единственный файл, который нельзя
-восстановить из репозитория, его надо скопировать с работающего сервера
-(`scp`) или завести аккаунты заново.
+Секретов в git нет: `accounts.tsv` и `xray-config.json` нельзя восстановить из
+репозитория — их надо копировать с работающего сервера (`scp`) или заводить
+аккаунты/ключи заново.
 
 ## Новый сервер с нуля
 
@@ -58,7 +63,8 @@ ratatosk-server 443/udp                    h3-транспорт, он же HTTP
    git clone https://github.com/maxeliseyev/ratatosk.git /opt/ratatosk
    cd /opt/ratatosk/deploy/citylivecam
    bash setup.sh example.com          # .env, accounts.tsv, server.toml, ufw
-   docker compose up -d               # caddy + citycam + ratatosk-server
+   # xray-config.json создать по разделу «REALITY» ниже
+   docker compose up -d               # caddy + citycam + ratatosk-server + xray
    docker compose logs -f caddy       # ждать "certificate obtained successfully"
    ```
 
@@ -119,15 +125,41 @@ RATATOSK_SERVER_IMAGE=ghcr.io/maxeliseyev/ratatosk-server:0.20.2
 curl -sI https://example.com/ | head -3          # 200, alt-svc h3=":443"
 dig +short example.com                            # IP машины
 docker compose logs --tail=20 ratatosk-server     # "listening on 0.0.0.0:443/udp"
+docker compose logs --tail=20 xray                # "Xray … started"
 ```
 
 Сквозная проверка — `ratatosk` с ссылкой из `accounts.sh
 list` (SOCKS5 на 1080):
 
 ```sh
-ratatosk -u 'h3://…@example.com:443?sni=example.com#stand' -l 127.0.0.1 -p 1080
+ratatosk -u h3://…@example.com:443?sni=example.com#stand -l 127.0.0.1 -p 1080
 curl -x socks5h://127.0.0.1:1080 https://ifconfig.me
 ```
+
+## REALITY (резервный транспорт)
+
+Второй транспорт на случай, если UDP (h3/QUIC) троттлится провайдером клиента.
+`xray` слушает `443/tcp`: REALITY-клиентов разворачивает в VLESS, остальных
+отдаёт в caddy (fallback), так что сайт для браузеров не меняется.
+
+Один раз сгенерировать ключи:
+
+```sh
+docker run --rm teddysun/xray:latest /usr/bin/xray x25519   # PrivateKey + PublicKey
+docker run --rm teddysun/xray:latest /usr/bin/xray uuid     # id клиента
+openssl rand -hex 4                                          # shortId
+```
+
+Записать их в `xray-config.json`: `security=reality`, `network=raw`,
+`target=caddy:443`, `serverNames=[<домен>]`, затем `docker compose up -d`.
+Ссылка для клиента `ratatosk` (значения `<…>` — из `xray-config.json`):
+
+```
+vless://<uuid>@<домен>:443?type=tcp&encryption=none&security=reality&pbk=<PublicKey>&fp=chrome&sni=<домен>&sid=<shortId>&spx=%2F&flow=xtls-rprx-vision#citylivecam-reality
+```
+
+Проверка: `ratatosk --probe -f <файл_со_ссылкой>` должен вывести
+`REALITY handshake OK … server certificate authenticated`.
 
 ## Защита от сканов и флуда
 

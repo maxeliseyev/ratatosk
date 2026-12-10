@@ -4,3 +4,4 @@
 accounts.tsv
 server.toml
 *.bin
+xray-config.json
