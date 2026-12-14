@@ -16,7 +16,6 @@ use crate::protocol::reality::{
 };
 use anyhow::{bail, Context as _, Result};
 use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, ML_KEM_768};
-use rand::rngs::OsRng;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::{ClientHelloSessionIdHook, Resumption};
 use rustls::crypto::{
@@ -102,7 +101,7 @@ static REALITY_X25519: RealityX25519 = RealityX25519;
 
 impl SupportedKxGroup for RealityX25519 {
     fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
-        let secret = StaticSecret::random_from_rng(OsRng);
+        let secret = StaticSecret::random();
         let public = PublicKey::from(&secret).to_bytes();
         register_key_share(public, secret.to_bytes());
         Ok(Box::new(RealityKeyExchange { secret, public }))
@@ -169,7 +168,7 @@ impl SupportedKxGroup for RealityX25519MlKem768 {
             .encapsulation_key()
             .and_then(|ek| ek.key_bytes())
             .map_err(|_| Error::General("ML-KEM-768 encapsulation key export failed".into()))?;
-        let secret = StaticSecret::random_from_rng(OsRng);
+        let secret = StaticSecret::random();
         let x25519_public = PublicKey::from(&secret).to_bytes();
         let mut public = Vec::with_capacity(ML_KEM_768_EK_LEN + 32);
         public.extend_from_slice(ek.as_ref());
@@ -784,7 +783,7 @@ mod tests {
     fn key_exchange_matches_x25519_dalek() {
         let kx = REALITY_X25519.start().unwrap();
         let public: [u8; 32] = kx.pub_key().try_into().unwrap();
-        let peer = StaticSecret::random_from_rng(OsRng);
+        let peer = StaticSecret::random();
         let expected = peer.diffie_hellman(&PublicKey::from(public));
         let shared = kx.complete(PublicKey::from(&peer).as_bytes()).unwrap();
         assert_eq!(shared.secret_bytes(), expected.as_bytes());
@@ -813,7 +812,7 @@ mod tests {
         // Server side: encapsulate to our ML-KEM key, X25519 with our public key.
         let ek = EncapsulationKey::new(&ML_KEM_768, &kx.pub_key()[..ML_KEM_768_EK_LEN]).unwrap();
         let (ct, kem_ss) = ek.encapsulate().unwrap();
-        let server_x = StaticSecret::random_from_rng(OsRng);
+        let server_x = StaticSecret::random();
         let x_ss = server_x.diffie_hellman(&PublicKey::from(x_pub));
         let mut server_share = ct.as_ref().to_vec();
         server_share.extend_from_slice(PublicKey::from(&server_x).as_bytes());

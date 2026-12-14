@@ -17,7 +17,7 @@ rustls = { version = "0.23", features = ["brotli"] }
 tokio-rustls = "0.26"
 rustls-native-certs = "0.8"
 webpki-roots = "0.26"
-x25519-dalek = { version = "2", features = ["static_secrets"] }
+x25519-dalek = { version = "3", features = ["getrandom", "static_secrets"] }
 rand = "0.8"
 base64 = "0.22"
 # IDNA/punycode so routing rules written as `рф` match the `xn--p1ai` that

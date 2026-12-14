@@ -26,7 +26,6 @@ use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
-use rand::rngs::OsRng;
 use sha2::{Sha256, Sha512};
 use std::time::{SystemTime, UNIX_EPOCH};
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -91,7 +90,7 @@ impl RealityClient {
 
     /// Start a handshake with a fresh X25519 key share.
     pub fn begin(&self) -> RealityHandshake {
-        RealityHandshake::new(self.clone(), StaticSecret::random_from_rng(OsRng))
+        RealityHandshake::new(self.clone(), StaticSecret::random())
     }
 
     /// Start a handshake with a caller-provided key share secret (tests, or when
