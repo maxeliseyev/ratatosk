@@ -1,0 +1,43 @@
+services:
+  xray:
+    image: teddysun/xray:26.11.9
+    restart: unless-stopped
+    ports:
+      - "443:443"
+      - "4430:4430"
+    volumes:
+      - ./xray-config.json:/etc/xray/config.json:ro
+      - caddy_data:/data:ro
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "8443:8443"
+    environment:
+      - DOMAIN=msk.citylivecam.org
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

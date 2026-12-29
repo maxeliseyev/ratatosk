@@ -1,0 +1,151 @@
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "port": 443,
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "id": "00000000-0000-0000-0000-000000000000"
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000000"
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000000"
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000000"
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000000"
+          }
+        ],
+        "decryption": "none",
+        "fallbacks": [
+          {
+            "dest": "caddy:8080"
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "tls",
+        "tlsSettings": {
+          "certificates": [
+            {
+              "certificateFile": "/data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/msk.citylivecam.org/msk.citylivecam.org.crt",
+              "keyFile": "/data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/msk.citylivecam.org/msk.citylivecam.org.key"
+            }
+          ]
+        }
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls",
+          "quic"
+        ]
+      }
+    },
+    {
+      "tag": "trojan-in",
+      "listen": "0.0.0.0",
+      "port": 4430,
+      "protocol": "trojan",
+      "settings": {
+        "clients": [
+          {
+            "password": "CHANGE_ME"
+          }
+        ],
+        "fallbacks": [
+          {
+            "dest": "caddy:8080"
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "tls",
+        "tlsSettings": {
+          "certificates": [
+            {
+              "certificateFile": "/data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/msk.citylivecam.org/msk.citylivecam.org.crt",
+              "keyFile": "/data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/msk.citylivecam.org/msk.citylivecam.org.key"
+            }
+          ]
+        }
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls",
+          "quic"
+        ]
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "helsinki",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "94.237.39.248",
+            "port": 10001,
+            "users": [
+              {
+                "id": "00000000-0000-0000-0000-000000000000",
+                "encryption": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "fi.citylivecam.org",
+          "fingerprint": "chrome"
+        }
+      }
+    },
+    {
+      "tag": "block",
+      "protocol": "blackhole",
+      "settings": {}
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "domain": [
+          "geosite:category-ru",
+          "regexp:.*\\.ru$",
+          "regexp:.*\\.su$",
+          "regexp:.*\\.xn--p1ai$",
+          "regexp:.*\\.xn--p1acf$",
+          "regexp:.*\\.moscow$",
+          "regexp:.*\\.xn--80adxhks$",
+          "regexp:.*\\.xn--d1acj3b$",
+          "regexp:.*\\.tatar$",
+          "regexp:.*\\.xn--80asehdb$",
+          "regexp:.*\\.xn--80aswg$",
+          "regexp:.*\\.xn--c1avg$"
+        ],
+        "outboundTag": "block"
+      }
+    ]
+  }
+}

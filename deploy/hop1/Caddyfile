@@ -1,0 +1,11 @@
+{
+	https_port 8443
+}
+
+msk.citylivecam.org {
+	redir https://citylivecam.org{uri} 302
+}
+
+:8080 {
+	redir https://citylivecam.org{uri} 302
+}
