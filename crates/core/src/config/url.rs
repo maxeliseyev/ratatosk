@@ -136,6 +136,60 @@ impl VlessUrl {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct TrojanUrl {
+    pub password: String,
+    pub host: String,
+    pub port: u16,
+    pub sni: Option<String>,
+    pub fingerprint: Option<String>,
+    pub remark: Option<String>,
+}
+
+impl TrojanUrl {
+    pub fn parse(url: &str) -> Result<Self> {
+        let url = url.trim();
+        let without_scheme = url
+            .strip_prefix("trojan://")
+            .ok_or_else(|| anyhow::anyhow!("URL must start with trojan://"))?;
+
+        let (auth_with_host, fragment) = match without_scheme.split_once('#') {
+            Some((base, frag)) => (base, Some(url_decode(frag))),
+            None => (without_scheme, None),
+        };
+
+        let (password, host_port) = match auth_with_host.split_once('@') {
+            Some((a, b)) => (a, b),
+            None => bail!("URL must contain user info (password@host:port)"),
+        };
+
+        let (host, port) = parse_host_port(host_port)?;
+
+        let mut params = HashMap::new();
+        if let Some((_, query)) = host_port.split_once('?') {
+            for pair in query.split('&') {
+                if let Some((key, value)) = pair.split_once('=') {
+                    params.insert(url_decode(key), url_decode(value));
+                }
+            }
+        }
+
+        let sni = params.get("sni").cloned().filter(|s| !s.is_empty());
+        let fingerprint = params.get("fp").cloned();
+
+        Ok(TrojanUrl {
+            password: url_decode(password),
+            host,
+            port,
+            sni,
+            fingerprint,
+            remark: fragment
+                .map(|f| crate::config::sanitize_name(&f))
+                .filter(|f| !f.is_empty()),
+        })
+    }
+}
+
 fn parse_host_port(input: &str) -> Result<(String, u16)> {
     // Authority ends at the path or the query: `host:443/?…`, `host:443/ws?…`.
     let input = input.split(['/', '?']).next().unwrap_or(input);
@@ -368,5 +422,30 @@ mod tests {
             VlessUrl::parse("vless://34ba3996-ef86-49b9-a481-d782b4ec7923@h:443?security=tls")
                 .unwrap();
         assert_eq!(tcp.transport, "tcp");
+    }
+
+    #[test]
+    fn trojan_url_parses_password_host_port_and_remark() {
+        let parsed =
+            TrojanUrl::parse("trojan://s3cret@example.com:443?security=tls#My%20Exit").unwrap();
+        assert_eq!(parsed.password, "s3cret");
+        assert_eq!(parsed.host, "example.com");
+        assert_eq!(parsed.port, 443);
+        assert_eq!(parsed.sni, None);
+        assert_eq!(parsed.remark.as_deref(), Some("My Exit"));
+    }
+
+    #[test]
+    fn trojan_url_parses_sni_and_fingerprint() {
+        let parsed =
+            TrojanUrl::parse("trojan://pw@1.2.3.4:443?sni=ru.citylivecam.org&fp=chrome").unwrap();
+        assert_eq!(parsed.sni.as_deref(), Some("ru.citylivecam.org"));
+        assert_eq!(parsed.fingerprint.as_deref(), Some("chrome"));
+        assert_eq!(parsed.host, "1.2.3.4");
+    }
+
+    #[test]
+    fn trojan_url_requires_userinfo() {
+        assert!(TrojanUrl::parse("trojan://example.com:443").is_err());
     }
 }

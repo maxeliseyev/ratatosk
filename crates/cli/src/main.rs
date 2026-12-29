@@ -251,7 +251,7 @@ async fn service_install(args: Args) -> Result<()> {
                 check.config_path = Some(path);
             }
             None => anyhow::bail!(
-                "No config to install: pass -c config.toml, -f server.txt or -u 'vless://...'"
+                "No config to install: pass -c config.toml, -f server.txt or -u 'vless://...' (or 'trojan://...')"
             ),
         }
     }
@@ -462,7 +462,7 @@ fn subscription_summary(
     text
 }
 
-/// First `vless://` or `vpn://` link in a text file (blank lines and `#`
+/// First `vless://`, `trojan://` or `vpn://` link in a text file (blank lines and `#`
 /// comment lines skipped), or the `# active:` link when the file names one.
 fn read_url_file(path: &PathBuf) -> Result<String> {
     let content = std::fs::read_to_string(path)
@@ -477,7 +477,7 @@ fn read_url_file(path: &PathBuf) -> Result<String> {
         .map(str::to_owned)
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "No vless://, h3:// or vpn:// link found in {}",
+                "No vless://, h3://, trojan:// or vpn:// link found in {}",
                 path.display()
             )
         })
@@ -523,13 +523,13 @@ fn clean_pasted_link(raw: &str) -> String {
     s.trim().to_string()
 }
 
-/// First run: ask for a vless:// (or Amnezia vpn://) link on the terminal, validate it and save it
+/// First run: ask for a vless://, trojan:// (or Amnezia vpn://) link on the terminal, validate it and save it
 /// to `~/.config/ratatosk/server.txt` so the next start needs no arguments.
 fn ask_for_link() -> Result<String> {
     use std::io::{BufRead, IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
         anyhow::bail!(
-            "No config provided. Use --config, --url, --url-file, put a vless:// link into ./server.txt \
+            "No config provided. Use --config, --url, --url-file, put a vless:// or trojan:// link into ./server.txt \
              or ~/.config/ratatosk/server.txt, or run ratatosk in a terminal to be asked for one"
         );
     }
@@ -570,12 +570,12 @@ fn ask_for_link() -> Result<String> {
             }
             Err(e) => {
                 eprintln!(
-                    "That does not look like a valid vless:// link ({e}). Attempt {attempt}/3."
+                    "That does not look like a valid vless:// or trojan:// link ({e}). Attempt {attempt}/3."
                 );
             }
         }
     }
-    anyhow::bail!("No valid vless:// link entered")
+    anyhow::bail!("No valid vless:// or trojan:// link entered")
 }
 
 /// Returns the config to start with and every server the TUI may switch to.
@@ -639,7 +639,11 @@ fn load_config(args: Args) -> Result<(Config, ServerList)> {
         }
 
         if let Some(remark) = config.server.remark.as_deref().filter(|r| !r.is_empty()) {
-            info!("Using VLESS server: {}", remark);
+            info!(
+                "Using {} server: {}",
+                config.server.protocol_label(),
+                remark
+            );
         }
         info!(
             "Server: {}:{} (security: {}, transport: {})",
@@ -747,7 +751,7 @@ fn parse_args() -> Result<Args> {
             Some("-u") | Some("--url") => {
                 let value = args
                     .next()
-                    .ok_or_else(|| anyhow::anyhow!("--url requires a vless:// or vpn:// link"))?;
+                    .ok_or_else(|| anyhow::anyhow!("--url requires a server link"))?;
                 vless_url = Some(
                     value
                         .into_string()
@@ -845,10 +849,11 @@ fn parse_args() -> Result<Args> {
             Some(value)
                 if value.starts_with("vless://")
                     || value.starts_with("h3://")
+                    || value.starts_with("trojan://")
                     || value.starts_with("vpn://") =>
             {
                 if vless_url.is_some() {
-                    anyhow::bail!("VLESS URL can only be provided once");
+                    anyhow::bail!("Server URL can only be provided once");
                 }
                 vless_url = Some(value.to_string());
             }
@@ -887,18 +892,18 @@ fn print_help() {
 ratatosk - terminal VLESS client
 
 Usage:
-  ratatosk [OPTIONS] [config-path|vless://...|vpn://...]
+  ratatosk [OPTIONS] [config-path|vless://...|trojan://...|vpn://...]
   ratatosk service install|uninstall|status|logs [--tun] [config options]
 
 Without arguments ratatosk uses ./server.txt, then ~/.config/ratatosk/config.toml or
-~/.config/ratatosk/server.txt; if none exists it asks for a vless:// link (pasted as
+~/.config/ratatosk/server.txt; if none exists it asks for a server link (pasted as
 is, no quoting) and saves it to ~/.config/ratatosk/server.txt. A links file may hold
 several servers (one per line): the first is used, --tui switches between them.
 
 Options:
   -c, --config <PATH>       Path to TOML config, an Xray/Happ JSON config (*.json) or an Amnezia *.vpn file;
                             with a link, a TOML supplies everything except the server
-  -u, --url <LINK>          vless:// link or Amnezia vpn:// link, quote it in the shell
+  -u, --url <LINK>          vless://, trojan:// or Amnezia vpn:// link, quote it in the shell
   -f, --url-file <PATH>     Read the link from a file (first non-comment line)
   -s, --subscription <URL>  Fetch a subscription (base64 or plain list of links) into the links file
                             (-f or ~/.config/ratatosk/server.txt), then run; refreshed automatically

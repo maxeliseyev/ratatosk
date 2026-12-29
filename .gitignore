@@ -16,3 +16,9 @@ server.txt
 
 # tspu-trial.sh reports (they carry the tester IP)
 results/
+
+# iOS build artifacts (scripts/build-xcframework.sh)
+/RatatoskCore.xcframework
+/RatatoskCore.xcframework.zip
+/RatatoskCore.xcframework.zip.sha256
+/ratatosk-swift.zip

@@ -65,7 +65,7 @@ final class RatatoskEngine {
         return settings
     }
 
-    /// Start the core for a vless://, h3:// or vpn:// link and begin moving packets.
+    /// Start the core for a vless://, h3://, trojan:// or vpn:// link and begin moving packets.
     /// `directZones` is a split-tunnel policy: a comma list of domain suffixes
     /// routed direct instead of through the proxy (e.g. "ru,su,рф"); empty routes
     /// everything through the proxy.

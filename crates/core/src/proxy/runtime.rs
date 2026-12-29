@@ -30,8 +30,67 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
 
-/// A VLESS session to the configured server, ready for relaying.
-pub type RemoteStream = VlessStream<MaybeTlsStream<TcpStream>>;
+/// A proxied session to the configured server, ready for relaying.
+pub enum RemoteStream {
+    Vless(VlessStream<MaybeTlsStream<TcpStream>>),
+    Trojan(crate::protocol::trojan::TrojanStream<MaybeTlsStream<TcpStream>>),
+}
+
+impl RemoteStream {
+    /// `true` until the request header has left this stream.
+    pub fn header_pending(&self) -> bool {
+        match self {
+            RemoteStream::Vless(s) => s.header_pending(),
+            RemoteStream::Trojan(s) => s.header_pending(),
+        }
+    }
+}
+
+impl AsyncRead for RemoteStream {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            RemoteStream::Vless(s) => std::pin::Pin::new(s).poll_read(cx, buf),
+            RemoteStream::Trojan(s) => std::pin::Pin::new(s).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for RemoteStream {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            RemoteStream::Vless(s) => std::pin::Pin::new(s).poll_write(cx, buf),
+            RemoteStream::Trojan(s) => std::pin::Pin::new(s).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            RemoteStream::Vless(s) => std::pin::Pin::new(s).poll_flush(cx),
+            RemoteStream::Trojan(s) => std::pin::Pin::new(s).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            RemoteStream::Vless(s) => std::pin::Pin::new(s).poll_shutdown(cx),
+            RemoteStream::Trojan(s) => std::pin::Pin::new(s).poll_shutdown(cx),
+        }
+    }
+}
 
 /// TCP keepalive timing: first probe after this much idle, then every
 /// interval, giving up after count probes. Detects a dead path (Wi-Fi↔LTE
@@ -461,8 +520,9 @@ impl ProxyClient {
                     return Ok(OutboundStream::H3(stream));
                 }
                 if let Some(mux) = &self.mux {
-                    // Vision cannot be multiplexed; such servers get plain sessions.
-                    if server.vision_flow()?.is_none() {
+                    // Vision cannot be multiplexed, and Mux.Cool is VLESS-only;
+                    // such servers get plain sessions.
+                    if !server.is_trojan() && server.vision_flow()?.is_none() {
                         return Ok(OutboundStream::Mux(
                             self.open_mux_session(mux, server, address, port).await?,
                         ));
@@ -632,17 +692,22 @@ impl ProxyClient {
         let connect_timeout = Duration::from_secs(self.runtime.connect_timeout_secs);
         let server = self.server.get();
 
-        let vision_flow = server.vision_flow()?;
-        if command == vless::Command::Udp && port == 443 {
-            if let Some(flow) = vision_flow {
-                if !flow.allows_udp443() {
-                    // Like Xray: make QUIC fall back to TCP so Vision can splice it.
-                    anyhow::bail!(
-                        "XTLS rejected UDP/443 traffic (use flow xtls-rprx-vision-udp443 to allow)"
-                    );
+        let vision_flow = if server.is_trojan() {
+            None
+        } else {
+            let flow = server.vision_flow()?;
+            if command == vless::Command::Udp && port == 443 {
+                if let Some(flow) = flow {
+                    if !flow.allows_udp443() {
+                        // Like Xray: make QUIC fall back to TCP so Vision can splice it.
+                        anyhow::bail!(
+                            "XTLS rejected UDP/443 traffic (use flow xtls-rprx-vision-udp443 to allow)"
+                        );
+                    }
                 }
             }
-        }
+            flow
+        };
 
         let remote = admitted(
             self.handshakes.as_deref(),
@@ -651,26 +716,45 @@ impl ProxyClient {
         )
         .await?;
 
-        // Vision applies to TCP sessions only (UDP keeps an empty flow), and
-        // needs a transport that can hand us the raw socket.
-        let use_vision =
-            command == vless::Command::Tcp && vision_flow.is_some() && remote.supports_direct();
-
         let request_address = self.resolver.resolve(address.clone(), port).await?;
-        let request = Request {
-            uuid: server.uuid,
-            command,
-            port,
-            address: request_address.clone(),
-            flow: use_vision.then(|| FLOW_VISION.to_string()),
-        };
 
-        // The header is sent together with the first payload, and the response
-        // header is consumed lazily, because that is how Xray-core behaves.
-        let mut remote = VlessStream::new(remote, request.encode()?);
-        if use_vision {
-            remote = remote.with_vision(Vision::new(*server.uuid.as_bytes()));
-        }
+        let remote = if server.is_trojan() {
+            let trojan_command = match command {
+                vless::Command::Tcp => crate::protocol::trojan::COMMAND_CONNECT,
+                vless::Command::Udp => crate::protocol::trojan::COMMAND_UDP,
+                vless::Command::Mux => anyhow::bail!("Trojan does not support Mux.Cool"),
+            };
+            let password_hash = crate::protocol::trojan::password_hash(
+                server.password.as_deref().unwrap_or_default(),
+            );
+            let header = crate::protocol::trojan::encode_header(
+                &password_hash,
+                trojan_command,
+                &request_address,
+                port,
+            )?;
+            RemoteStream::Trojan(crate::protocol::trojan::TrojanStream::new(remote, header))
+        } else {
+            // Vision applies to TCP sessions only (UDP keeps an empty flow), and
+            // needs a transport that can hand us the raw socket.
+            let use_vision =
+                command == vless::Command::Tcp && vision_flow.is_some() && remote.supports_direct();
+            let request = Request {
+                uuid: server.uuid,
+                command,
+                port,
+                address: request_address.clone(),
+                flow: use_vision.then(|| FLOW_VISION.to_string()),
+            };
+
+            // The header is sent together with the first payload, and the response
+            // header is consumed lazily, because that is how Xray-core behaves.
+            let mut stream = VlessStream::new(remote, request.encode()?);
+            if use_vision {
+                stream = stream.with_vision(Vision::new(*server.uuid.as_bytes()));
+            }
+            RemoteStream::Vless(stream)
+        };
         if request_address != address {
             debug!(
                 "Resolved target locally before VLESS connect: {}:{} -> {}:{}",
@@ -871,7 +955,8 @@ async fn handle_socks5_tcp_request(
         debug!("Connected directly");
     } else {
         debug!(
-            "Connected to VLESS server {}",
+            "Connected to {} server {}",
+            connector.server().protocol_label(),
             connector.server().endpoint()
         );
     }
@@ -1087,7 +1172,8 @@ async fn handle_http_connection(mut client: TcpStream, connector: ProxyClient) -
         debug!("Connected directly");
     } else {
         debug!(
-            "Connected to VLESS server {}",
+            "Connected to {} server {}",
+            connector.server().protocol_label(),
             connector.server().endpoint()
         );
     }
@@ -1447,6 +1533,8 @@ async fn create_udp_tunnel(
     client_addr: std::net::SocketAddr,
     shutdown: watch::Receiver<bool>,
 ) -> Result<UdpTunnel> {
+    let is_trojan = connector.server().is_trojan();
+    let writer_address = address.clone();
     let remote = match connector.open_udp(address.clone(), port).await? {
         UdpOutbound::Proxy(remote) => *remote,
         UdpOutbound::Direct(udp) => {
@@ -1479,13 +1567,24 @@ async fn create_udp_tunnel(
                     let Some(payload) = payload else {
                         break;
                     };
-                    if let Err(error) = vless::write_udp_frame(&mut writer, &payload).await {
-                        debug!("Failed to write VLESS UDP frame: {}", error);
+                    let result = if is_trojan {
+                        crate::protocol::trojan::write_udp_frame(
+                            &mut writer,
+                            &writer_address,
+                            port,
+                            &payload,
+                        )
+                        .await
+                    } else {
+                        vless::write_udp_frame(&mut writer, &payload).await
+                    };
+                    if let Err(error) = result {
+                        debug!("Failed to write UDP frame: {}", error);
                         break;
                     }
                     STATS.add_up(payload.len());
                     if let Err(error) = writer.flush().await {
-                        debug!("Failed to flush VLESS UDP frame: {}", error);
+                        debug!("Failed to flush UDP frame: {}", error);
                         break;
                     }
                 }
@@ -1503,14 +1602,20 @@ async fn create_udp_tunnel(
                         break;
                     }
                 }
-                payload = vless::read_udp_frame(&mut reader) => {
+                payload = async {
+                    if is_trojan {
+                        crate::protocol::trojan::read_udp_frame(&mut reader).await
+                    } else {
+                        vless::read_udp_frame(&mut reader).await
+                    }
+                } => {
                     let payload = match payload {
                         Ok(payload) => {
                             STATS.add_down(payload.len());
                             payload
                         }
                         Err(error) => {
-                            debug!("Failed to read VLESS UDP frame: {}", error);
+                            debug!("Failed to read UDP frame: {}", error);
                             break;
                         }
                     };
@@ -1762,7 +1867,9 @@ async fn prime_remote<C: AsyncRead + Unpin>(
         Ok(Err(e)) => return Err(e.into()),
         Err(_) => {
             if let OutboundStream::Proxy(r) = remote {
-                r.queue_vision_camouflage();
+                if let RemoteStream::Vless(s) = r.as_mut() {
+                    s.queue_vision_camouflage();
+                }
             }
         }
     }

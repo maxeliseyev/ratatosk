@@ -111,6 +111,8 @@ pub fn from_json(text: &str, inbound_port: Option<u16>) -> Result<Config> {
         reality_short_id: opt_str(&reality["shortId"]),
         flow: flow.filter(|f| !f.is_empty()),
         spider_x: opt_str(&reality["spiderX"]),
+        protocol: "vless".to_string(),
+        password: None,
         transport: transport.to_string(),
         ws_path,
         ws_host,

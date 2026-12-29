@@ -64,7 +64,7 @@ pub struct RatatoskStats {
     pub errors: u64,
 }
 
-/// Start the tunnel core for a `vless://`, `h3://` or `vpn://` link. Returns NULL on
+/// Start the tunnel core for a `vless://`, `h3://`, `trojan://` or `vpn://` link. Returns NULL on
 /// failure with the reason in `error` (truncated, NUL-terminated).
 ///
 /// `direct_zones` is a split-tunnel policy: a NUL-terminated comma list of

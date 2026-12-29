@@ -139,7 +139,7 @@ impl<'a> MakeWriter<'a> for LogSink {
 /// What the keyboard currently drives.
 enum Mode {
     Normal,
-    /// Typing or pasting a `vless://` link.
+    /// Typing or pasting a `vless://` or `trojan://` link.
     Adding(String),
     /// `d` pressed on a server; `y`/Enter removes it.
     ConfirmDelete(usize),
@@ -451,7 +451,7 @@ impl App {
                     KeyCode::Char('b') => self.switch_to_best(),
                     KeyCode::Char('a') => {
                         self.mode = Mode::Adding(String::new());
-                        self.status = "paste a vless:// or h3:// link, Enter to add, Esc to cancel"
+                        self.status = "paste a vless://, h3:// or trojan:// link, Enter to add, Esc to cancel"
                             .to_string();
                     }
                     KeyCode::Char('d') | KeyCode::Delete => {
@@ -655,7 +655,7 @@ impl App {
             let shown: String = input.chars().skip(skip).collect();
             frame.render_widget(
                 Paragraph::new(shown.as_str()).block(Block::default().borders(Borders::ALL).title(
-                    " add server: paste vless:// or h3:// link, Enter to add, Esc to cancel ",
+                    " add server: paste vless://, h3:// or trojan:// link, Enter to add, Esc to cancel ",
                 )),
                 area,
             );

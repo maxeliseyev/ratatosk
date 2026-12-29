@@ -15,8 +15,9 @@ pub mod fakedns;
 pub mod flows;
 pub mod sniff;
 
+use crate::protocol::trojan;
 use crate::protocol::vless::{self, Address};
-use crate::proxy::runtime::{relay_tcp, ProxyClient, UdpOutbound};
+use crate::proxy::runtime::{relay_tcp, ProxyClient, RemoteStream, UdpOutbound};
 use crate::proxy::stats::STATS;
 use anyhow::Result;
 use fakedns::FakeDns;
@@ -229,7 +230,9 @@ impl Netstack {
             .flows
             .open("udp", address.to_string(), dst.port(), route);
         let result = match outbound {
-            UdpOutbound::Proxy(remote) => relay_udp_vless(&mut udp, *remote, &flow).await,
+            UdpOutbound::Proxy(remote) => {
+                relay_udp(&mut udp, *remote, &address, dst.port(), &flow).await
+            }
             UdpOutbound::H3(session) => relay_udp_h3(&mut udp, session, &flow).await,
             UdpOutbound::Direct(socket) => relay_udp_direct(&mut udp, socket, &flow).await,
         };
@@ -257,13 +260,16 @@ impl Netstack {
     }
 }
 
-/// One UDP flow over a VLESS UDP session, a frame per datagram. Ends when
-/// either side stops (the flow times out after [`UDP_IDLE`]).
-async fn relay_udp_vless(
+/// One UDP flow over a VLESS or Trojan UDP session, a frame per datagram.
+/// Ends when either side stops (the flow times out after [`UDP_IDLE`]).
+async fn relay_udp(
     udp: &mut IpStackUdpStream,
-    remote: crate::proxy::runtime::RemoteStream,
+    remote: RemoteStream,
+    target: &Address,
+    port: u16,
     flow: &Flow,
 ) -> Result<()> {
+    let is_trojan = matches!(&remote, RemoteStream::Trojan(_));
     let (mut reader, mut writer) = tokio::io::split(remote);
     let (mut udp_in, mut udp_out) = tokio::io::split(udp);
     let up = async {
@@ -273,7 +279,11 @@ async fn relay_udp_vless(
             if n == 0 {
                 return Ok::<_, anyhow::Error>(());
             }
-            vless::write_udp_frame(&mut writer, &buf[..n]).await?;
+            if is_trojan {
+                trojan::write_udp_frame(&mut writer, target, port, &buf[..n]).await?;
+            } else {
+                vless::write_udp_frame(&mut writer, &buf[..n]).await?;
+            }
             writer.flush().await?;
             STATS.add_up(n);
             flow.add_up(n);
@@ -281,7 +291,11 @@ async fn relay_udp_vless(
     };
     let down = async {
         loop {
-            let payload = vless::read_udp_frame(&mut reader).await?;
+            let payload = if is_trojan {
+                trojan::read_udp_frame(&mut reader).await?
+            } else {
+                vless::read_udp_frame(&mut reader).await?
+            };
             STATS.add_down(payload.len());
             flow.add_down(payload.len());
             udp_out.write_all(&payload).await?;

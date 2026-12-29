@@ -168,7 +168,7 @@ fn subscription_comes_back_with_links_and_traffic() {
         let _ = socket.read(&mut request);
         let body = "vless://9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d@a.example:443?security=tls#a\n\
                     h3://9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d@b.example:8445?sni=b.example#b\n\
-                    trojan://skipped@c.example:443\n";
+                    ss://skipped@c.example:443\n";
         let response = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n\
              subscription-userinfo: upload=1000; download=41000; total=100000; expire=1900000000\r\n\

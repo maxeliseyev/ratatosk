@@ -5,7 +5,7 @@ pub mod servers;
 pub mod subscription;
 pub mod url;
 
-use crate::config::url::VlessUrl;
+use crate::config::url::{TrojanUrl, VlessUrl};
 use anyhow::{bail, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -267,6 +267,12 @@ pub struct ServerConfig {
     pub flow: Option<String>,
     #[serde(default)]
     pub spider_x: Option<String>,
+    /// `vless` (default) or `trojan`.
+    #[serde(default = "default_protocol")]
+    pub protocol: String,
+    /// Trojan password (only when `protocol = "trojan"`).
+    #[serde(default)]
+    pub password: Option<String>,
     /// `tcp` (default), `ws` (WebSocket) or `xhttp` (Xray XHTTP).
     #[serde(default = "default_transport")]
     pub transport: String,
@@ -290,6 +296,10 @@ pub struct ServerConfig {
 
 fn default_transport() -> String {
     "tcp".to_string()
+}
+
+fn default_protocol() -> String {
+    "vless".to_string()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -669,6 +679,19 @@ impl ServerConfig {
         }
     }
 
+    pub fn is_trojan(&self) -> bool {
+        self.protocol.trim().eq_ignore_ascii_case("trojan")
+    }
+
+    /// `"Trojan"` or `"VLESS"`, for log messages.
+    pub fn protocol_label(&self) -> &'static str {
+        if self.is_trojan() {
+            "Trojan"
+        } else {
+            "VLESS"
+        }
+    }
+
     pub fn ws_path(&self) -> &str {
         self.ws_path
             .as_deref()
@@ -686,6 +709,25 @@ impl ServerConfig {
     pub fn validate_transport_settings(&self) -> Result<()> {
         if self.encryption.trim().to_ascii_lowercase() != "none" {
             bail!("Only server.encryption = \"none\" is currently supported");
+        }
+
+        if self.is_trojan() {
+            if self.transport_kind()? != Transport::Tcp {
+                bail!("Trojan only supports transport = \"tcp\"");
+            }
+            if !matches!(self.transport_security()?, TransportSecurity::Tls) {
+                bail!("Trojan only supports security = \"tls\"");
+            }
+            if self
+                .password
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+            {
+                bail!("Trojan requires server.password");
+            }
+            return Ok(());
         }
 
         if self.transport_kind()? == Transport::Ws {
@@ -894,12 +936,76 @@ impl Config {
             reality_short_id: url.reality_short_id.clone(),
             flow: url.flow.clone(),
             spider_x: url.spider_x.clone(),
+            protocol: "vless".to_string(),
+            password: None,
             transport: url.transport.clone(),
             ws_path: url.ws_path.clone(),
             ws_host: url.ws_host.clone(),
             alpn: url.alpn.clone(),
             xhttp_mode: url.xhttp_mode.clone(),
             xhttp_extra: url.xhttp_extra.clone(),
+            remark: url.remark.clone(),
+        };
+
+        let inbound = InboundConfig {
+            address: "127.0.0.1".to_string(),
+            port: inbound_port,
+            protocol: "socks5".to_string(),
+        };
+
+        let dns = DnsConfig {
+            mode: "remote".to_string(),
+            strategy: "prefer_ipv4".to_string(),
+            rules: vec![],
+            cache: DnsCacheConfig::default(),
+        };
+
+        let runtime = RuntimeConfig {
+            connect_timeout_secs: default_connect_timeout(),
+            read_timeout_secs: default_read_timeout(),
+            write_timeout_secs: default_write_timeout(),
+            idle_timeout_secs: default_idle_timeout(),
+            max_connections: default_max_connections(),
+            max_parallel_handshakes: default_max_parallel_handshakes(),
+            xray_path: default_xray_path(),
+            reality_engine: default_reality_engine(),
+        };
+
+        Config {
+            server,
+            inbound,
+            dns,
+            runtime,
+            tun: TunConfig::default(),
+            routing: RoutingConfig::default(),
+            mux: MuxConfig::default(),
+        }
+    }
+
+    pub fn from_trojan_url(url: &TrojanUrl, inbound_port: u16) -> Self {
+        let server = ServerConfig {
+            address: url.host.clone(),
+            port: url.port,
+            // Trojan authenticates by password, not UUID; a fresh one keeps
+            // the mux/account tags unique per server entry.
+            uuid: Uuid::new_v4(),
+            use_tls: true,
+            security: "tls".to_string(),
+            encryption: "none".to_string(),
+            sni: url.sni.clone(),
+            fingerprint: url.fingerprint.clone(),
+            reality_public_key: None,
+            reality_short_id: None,
+            flow: None,
+            spider_x: None,
+            protocol: "trojan".to_string(),
+            password: Some(url.password.clone()),
+            transport: "tcp".to_string(),
+            ws_path: None,
+            ws_host: None,
+            alpn: None,
+            xhttp_mode: None,
+            xhttp_extra: None,
             remark: url.remark.clone(),
         };
 
@@ -993,6 +1099,8 @@ mod tests {
                 reality_short_id: None,
                 flow: None,
                 spider_x: None,
+                protocol: "vless".to_string(),
+                password: None,
                 transport: "tcp".to_string(),
                 ws_path: None,
                 ws_host: None,

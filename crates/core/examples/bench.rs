@@ -249,6 +249,8 @@ fn proxy_config(proxy_port: u16, server_addr: SocketAddr) -> Config {
             reality_short_id: None,
             flow: None,
             spider_x: None,
+            protocol: "vless".to_string(),
+            password: None,
             transport: "tcp".to_string(),
             ws_path: None,
             ws_host: None,

@@ -196,7 +196,7 @@ impl Meta {
 #[derive(Debug, Clone)]
 pub struct Subscription {
     pub meta: Meta,
-    /// `vless://` and `vpn://` links, in the provider's order.
+    /// `vless://`, `trojan://` and `vpn://` links, in the provider's order.
     pub links: Vec<String>,
     /// Links of other protocols (vmess, trojan, ss, …) that were skipped.
     pub skipped: usize,
@@ -258,7 +258,7 @@ pub async fn fetch(url: &str) -> Result<Subscription> {
     let (links, skipped) = parse_body(&body);
     if links.is_empty() {
         bail!(
-            "subscription {} has no vless:// or vpn:// links{}",
+            "subscription {} has no vless://, trojan:// or vpn:// links{}",
             redact_url(url),
             if skipped > 0 {
                 format!(" ({skipped} links of other protocols)")
@@ -340,7 +340,11 @@ pub fn parse_body(body: &str) -> (Vec<String>, usize) {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if line.starts_with("vless://") || line.starts_with("h3://") || line.starts_with("vpn://") {
+        if line.starts_with("vless://")
+            || line.starts_with("h3://")
+            || line.starts_with("trojan://")
+            || line.starts_with("vpn://")
+        {
             if !links.contains(&line.to_string()) {
                 links.push(line.to_string());
             }
@@ -435,13 +439,22 @@ mod tests {
 
     #[test]
     fn parses_base64_and_plain_bodies() {
-        let plain = format!("{A}\ntrojan://x@y:1\n{B}\n{A}\n");
+        let plain = format!("{A}\nss://x@y:1\n{B}\n{A}\n");
         assert_eq!(parse_body(&plain), (vec![A.to_string(), B.to_string()], 1));
         let b64 = STANDARD.encode(&plain);
         assert_eq!(parse_body(&b64), (vec![A.to_string(), B.to_string()], 1));
         let b64 = URL_SAFE_NO_PAD.encode(&plain);
         let wrapped = format!("{}\n{}", &b64[..10], &b64[10..]);
         assert_eq!(parse_body(&wrapped).0.len(), 2);
+    }
+
+    #[test]
+    fn parses_trojan_links() {
+        let body = format!("trojan://pw@example.com:443#exit\n{A}\n");
+        let (links, skipped) = parse_body(&body);
+        assert_eq!(skipped, 0);
+        assert_eq!(links.len(), 2);
+        assert!(links[0].starts_with("trojan://"));
     }
 
     #[test]

@@ -1,10 +1,11 @@
 //! The list of servers ratatosk can switch between at runtime: every
-//! `vless://` link of the links file (or the single server of a TOML/JSON
-//! config), plus persistence of the chosen one as the file's first link.
+//! `vless://`, `h3://` or `trojan://` link of the links file (or the single
+//! server of a TOML/JSON config), plus persistence of the chosen one as the
+//! file's first link.
 
 use crate::config::import::amnezia;
 use crate::config::subscription::{self, Meta, Subscription};
-use crate::config::url::VlessUrl;
+use crate::config::url::{TrojanUrl, VlessUrl};
 use crate::config::{Config, ServerConfig};
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
@@ -31,7 +32,7 @@ impl ServerEntry {
         }
     }
 
-    /// From a `vless://` or Amnezia `vpn://` link.
+    /// From a `vless://`, `h3://`, `trojan://` or Amnezia `vpn://` link.
     pub fn from_link(link: &str, inbound_port: u16) -> Result<Self> {
         let config = config_from_link(link, inbound_port)?;
         let mut entry = Self::from_server(config.server);
@@ -41,6 +42,9 @@ impl ServerEntry {
 
     /// Short transport description for lists: `reality+vision`, `tls/ws`, ...
     pub fn kind(&self) -> String {
+        if self.server.is_trojan() {
+            return "trojan".to_string();
+        }
         let mut s = self.server.security.clone();
         match self.server.transport_kind().ok() {
             Some(crate::config::Transport::Ws) => s.push_str("/ws"),
@@ -54,15 +58,21 @@ impl ServerEntry {
     }
 }
 
-/// A `vless://` link or an Amnezia `vpn://` link as a full config listening
-/// on `inbound_port`.
+/// A `vless://`, `h3://`, `trojan://` link or an Amnezia `vpn://` link as a
+/// full config listening on `inbound_port`.
 pub fn config_from_link(link: &str, inbound_port: u16) -> Result<Config> {
     let link = link.trim();
     if amnezia::is_link(link) {
         return amnezia::from_link(link, inbound_port);
     }
+    if link.starts_with("trojan://") {
+        let url = TrojanUrl::parse(link)?;
+        let config = Config::from_trojan_url(&url, inbound_port);
+        config.server.validate_transport_settings()?;
+        return Ok(config);
+    }
     if !link.starts_with("vless://") && !link.starts_with("h3://") {
-        bail!("expected a vless://, h3:// or vpn:// link");
+        bail!("expected a vless://, h3://, trojan:// or vpn:// link");
     }
     let url = VlessUrl::parse(link)?;
     let config = Config::from_vless_url(&url, inbound_port);
@@ -109,7 +119,7 @@ impl ServerList {
         }
         if entries.is_empty() {
             bail!(
-                "No valid vless:// link in {}{}",
+                "No valid vless://, h3://, trojan:// or vpn:// link in {}{}",
                 path.display(),
                 if errors.is_empty() {
                     String::new()

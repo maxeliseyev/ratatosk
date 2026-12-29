@@ -532,6 +532,8 @@ fn proxy_config(
             reality_short_id: None,
             flow: None,
             spider_x: None,
+            protocol: "vless".to_string(),
+            password: None,
             transport: transport.to_string(),
             ws_path: Some("/vless-test".to_string()),
             ws_host: Some("mock.example".to_string()),
