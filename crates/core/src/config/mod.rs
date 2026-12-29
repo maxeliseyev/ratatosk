@@ -411,7 +411,9 @@ pub struct RuntimeConfig {
     pub max_connections: usize,
     /// Connections to the server being set up (TCP + TLS/REALITY) at the
     /// same time; more wait their turn. A burst of parallel handshakes to one
-    /// SNI is what TSPU is reported to freeze on. 0 means no limit.
+    /// SNI is what TSPU is reported to freeze on, but too low a value queues
+    /// flows behind a device sync and trips the failover probe. 0 means no
+    /// limit.
     #[serde(default = "default_max_parallel_handshakes")]
     pub max_parallel_handshakes: usize,
     #[serde(default = "default_xray_path")]
@@ -488,7 +490,7 @@ fn default_max_connections() -> usize {
 }
 
 fn default_max_parallel_handshakes() -> usize {
-    3
+    32
 }
 
 fn default_xray_path() -> String {
